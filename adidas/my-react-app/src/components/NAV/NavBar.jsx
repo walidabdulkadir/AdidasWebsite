@@ -15,7 +15,7 @@ function NavBar() {
   const sentences = [
     "NEW COLLABS FOR THIS WEEK. CHECK OUT THE ADICLUB FOR MORE.",
     "Mothers day adidas | all the best for your mother.",
-    "Express with move and creativity. See more here."
+    "Express with move and creativity. See more here.",
   ];
 
   const [index, setIndex] = useState(0);
@@ -27,7 +27,7 @@ function NavBar() {
 
     // cleanup when component is removed
     return () => clearInterval(interval);
-  }, []);
+  }, [sentences.length]);
 
   const [isOpen, setIsOpen] = useState(false);
 
