@@ -8,6 +8,8 @@ export const db = mysql.createPool({
   user: process.env.DB_USER || "adidas_admin",
   password: process.env.DB_PASSWORD || "",
   database: process.env.DB_NAME || "adidas website",
+  waitForConnections: true,
+  connectionLimit: 10,
 });
 
 // Function to ensure that SQL parameters are provided and valid

@@ -34,7 +34,7 @@ function NavBar() {
   return (
     <div className="box-border">
       <div className="flex h-10 items-center justify-center bg-black text-sm">
-        <div className="text-[8px] uppercase tracking-[5px] font-bold tracking-wider text-[#ede734]">
+        <div className="text-[8px] uppercase tracking-5px font-bold tracking-wider text-[#ede734]">
           {sentences[index]}
         </div>
         <div className="flex items-center gap-2">
