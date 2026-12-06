@@ -1,3 +1,13 @@
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { safeExecute } from "../../../../db/config.js";
+import {
+  BadRequestError,
+  UnauthenticatedError,
+} from "../../../utils/errors/index.js";
+
+const normalizeEmail = (email) => email.trim().toLowerCase();
+
 /**
  * Authenticates a user and generates a JWT token.
  *
@@ -30,7 +40,9 @@ export const loginService = async ({ email, password }) => {
     lastName: user.last_name,
   };
 
-  const token = jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+  const token = jwt.sign(payload, process.env.JWT_SECRET, {
+    expiresIn: process.env.JWT_EXPIRES_IN || "1d",
+  });
 
   return {
     user: {
@@ -42,12 +54,6 @@ export const loginService = async ({ email, password }) => {
     token,
   };
 };
-
-import bcrypt from "bcryptjs";
-import { safeExecute } from "../../../../db/config.js";
-import { BadRequestError } from "../../../utils/errors/index.js";
-
-const normalizeEmail = (email) => email.trim().toLowerCase();
 
 // Check whether a user already exists
 export const checkUserExists = async (email) => {

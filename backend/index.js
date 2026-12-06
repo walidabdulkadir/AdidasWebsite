@@ -5,7 +5,7 @@ import { mainRouter } from "./src/api/routes.js";
 import { errorHandler } from "./src/middleware/errorHandler.js";
 
 const app = express();
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 5700;
 const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:5173/";
 
 // Middleware
