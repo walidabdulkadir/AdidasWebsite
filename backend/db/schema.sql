@@ -10,7 +10,11 @@ CREATE TABLE `users` (
     `first_name` VARCHAR(50) NOT NULL,
     `last_name` VARCHAR(50) NOT NULL,
     `email` VARCHAR(320) NOT NULL UNIQUE,
-    `password_hash` VARCHAR(255) NOT NULL,
+    `password` VARCHAR(255) NOT NULL,
+    `google_id` VARCHAR(255) UNIQUE DEFAULT NULL,
+    `auth_provider` ENUM('local', 'google', 'both')
+        NOT NULL DEFAULT 'local',
+    `email_verified` BOOLEAN DEFAULT FALSE,
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CHECK (`email` = LOWER(`email`)),
