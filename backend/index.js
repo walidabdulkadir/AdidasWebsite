@@ -21,8 +21,15 @@ const sessionStore = new MySQLStore({
 
 app.use(helmet());
 
+if (process.env.NODE_ENV === "production") {
+  app.set("trust proxy", 1);
+}
+
 const PORT = process.env.PORT || 5700;
-const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:5173/";
+const CLIENT_URL = (process.env.CLIENT_URL || "http://localhost:5173/").replace(
+  /\/$/,
+  "",
+); // Remove trailing slash if present
 
 // Middleware
 app.use(
