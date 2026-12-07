@@ -22,3 +22,49 @@ CREATE TABLE `users` (
     
     INDEX `idx_users_email` (`email`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -----------------------------------------------------------------------------
+-- 2. Email OTP Table
+-- Stores email OTP information for verification purposes.
+-- -----------------------------------------------------------------------------
+DROP TABLE IF EXISTS `email_otp`;
+CREATE TABLE IF NOT EXISTS `email_otp` (
+    `otp_id` BIGINT AUTO_INCREMENT PRIMARY KEY,
+
+    `user_id` INT NOT NULL,
+
+    -- Store the hash, never the original OTP
+    `code_hash` CHAR(64)
+        CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+
+    -- Why this OTP was generated
+    `purpose` ENUM(
+        'email_verification',
+        'google_link',
+        'password_reset'
+    ) NOT NULL,
+
+    `attempts` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+
+    `expires_at` DATETIME NOT NULL,
+
+    `consumed_at` DATETIME DEFAULT NULL,
+
+    `invalidated_at` DATETIME DEFAULT NULL,
+
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT `fk_email_otp_user`
+        FOREIGN KEY (`user_id`)
+        REFERENCES `users` (`user_id`)
+        ON DELETE CASCADE,
+
+    INDEX `idx_otp_user_purpose`
+        (`user_id`, `purpose`),
+
+    INDEX `idx_otp_expiration`
+        (`expires_at`)
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;
+
