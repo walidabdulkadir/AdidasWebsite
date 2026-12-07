@@ -4,7 +4,7 @@ import helmet from "helmet";
 import session from "express-session";
 import MySQLStoreFactory from "express-mysql-session";
 import rateLimit from "express-rate-limit";
-import { db } from "./db/config.js";
+import { db, dbConfig } from "./db/config.js";
 import { mainRouter } from "./src/api/routes.js";
 import { errorHandler } from "./src/middleware/errorHandler.js";
 
@@ -12,10 +12,7 @@ const app = express();
 
 const MySQLStore = MySQLStoreFactory(session);
 const sessionStore = new MySQLStore({
-  host: process.env.DB_HOST,
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME,
+  ...dbConfig,
   createDatabaseTable: true,
 });
 

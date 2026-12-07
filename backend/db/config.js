@@ -2,12 +2,17 @@ import "dotenv/config";
 
 import mysql from "mysql2/promise";
 
-// Database connection pool
-export const db = mysql.createPool({
+// Shared connection settings for the app database and session store.
+export const dbConfig = {
   host: process.env.DB_HOST || "localhost",
   user: process.env.DB_USER || "adidas_admin",
   password: process.env.DB_PASSWORD || "",
   database: process.env.DB_NAME || "adidas website",
+};
+
+// Database connection pool
+export const db = mysql.createPool({
+  ...dbConfig,
   waitForConnections: true,
   connectionLimit: 10,
 });
