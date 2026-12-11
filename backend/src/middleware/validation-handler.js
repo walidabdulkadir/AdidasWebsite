@@ -1,11 +1,23 @@
-import { validationResult } from 'express-validator';
-import { BadRequestError } from '../utils/errors/index.js';
+export function validate(schema) {
+  return (req, res, next) => {
+    const result = schema.safeParse(req.body);
 
-export const validationErrorHandler = (req, res, next) => {
-  const errors = validationResult(req);
-  if (!errors.isEmpty()) {
-    const errorMessages = errors.array().map(err => err.msg);
-    throw new BadRequestError(errorMessages.join('. '));
-  }
-  next();
-};
+    if (!result.success) {
+      const error = new Error("Request validation failed.");
+
+      error.statusCode = 400;
+      error.code = "VALIDATION_ERROR";
+      error.details = result.error.issues.map((issue) => ({
+        field: issue.path.join("."),
+        message: issue.message,
+      }));
+
+      return next(error);
+    }
+
+    // Replace the body with validated and normalized data.
+    req.body = result.data;
+
+    next();
+  };
+}
