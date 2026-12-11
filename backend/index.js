@@ -1,43 +1,47 @@
+import "dotenv/config";
+
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
-import session from "express-session";
-import MySQLStoreFactory from "express-mysql-session";
 import rateLimit from "express-rate-limit";
-import { db, dbConfig } from "./db/config.js";
+
+import { testConnection } from "./db/postgres.js";
+
+import { sessionMiddleware } from "./src/config/session.config.js";
+
 import { mainRouter } from "./src/api/routes.js";
 import { errorHandler } from "./src/middleware/errorHandler.js";
 
 const app = express();
 
-const MySQLStore = MySQLStoreFactory(session);
-const sessionStore = new MySQLStore({
-  ...dbConfig,
-  createDatabaseTable: true,
-});
+const PORT = process.env.PORT || 5700;
 
-app.use(helmet());
+const CLIENT_URL = (process.env.CLIENT_URL || "http://localhost:5173/").replace(
+  /\/$/,
+  "",
+);
 
+// Trust proxy in production.
 if (process.env.NODE_ENV === "production") {
   app.set("trust proxy", 1);
 }
 
-const PORT = process.env.PORT || 5700;
-const CLIENT_URL = (process.env.CLIENT_URL || "http://localhost:5173/").replace(
-  /\/$/,
-  "",
-); // Remove trailing slash if present
+// Security middleware.
+app.use(helmet());
 
-// Middleware
+// CORS configuration.
 app.use(
   cors({
     origin: CLIENT_URL,
     credentials: true,
   }),
 );
-app.use(express.json({ limit: "10kb" }));
+
+// Request body parsing.
+app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+// Rate limiting.
 app.use(
   rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -47,35 +51,27 @@ app.use(
   }),
 );
 
-app.use(
-  session({
-    name: "auth_session",
-    secret: process.env.SESSION_SECRET,
-    store: sessionStore,
-    resave: false,
-    saveUninitialized: false,
+// PostgreSQL-backed Express sessions.
+app.use(sessionMiddleware);
 
-    cookie: {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      maxAge: 24 * 60 * 60 * 1000,
-    },
-  }),
-);
-
-//Authentication check endpoint
+// Root endpoint.
 app.get("/", (req, res) => {
   res.send("Authentication API is running");
 });
 
-// Health check endpoint
+// Health check.
 app.get("/health", (req, res) => {
-  res.send("Server is running!");
+  res.json({
+    success: true,
+    message: "Server is running!",
+    database: "PostgreSQL",
+  });
 });
 
+// API routes.
 app.use("/api", mainRouter);
-// 404 handler
+
+// 404 handler.
 app.use((req, res) => {
   res.status(404).json({
     success: false,
@@ -83,29 +79,28 @@ app.use((req, res) => {
   });
 });
 
+// Global error handler.
 app.use(errorHandler);
 
-// Start server
+// Start server.
 const startServer = async () => {
   try {
-    // Test database connection
-    const connection = await db.getConnection();
+    const connection = await testConnection();
 
-    console.log("Database connection established successfully.");
-    connection.release();
+    console.log("PostgreSQL connection established successfully.");
+    console.log("Database:", connection.database);
+    console.log("Username:", connection.username);
 
-    app.listen(PORT, (err) => {
-      if (err) {
-        console.error("Failed to start the server:", err.message);
-        process.exit(1);
-      }
-      console.log(`Server running on port http://localhost:${PORT}/health`);
+    app.listen(PORT, () => {
+      console.log(`Server running at http://localhost:${PORT}`);
+      console.log(`Health check: http://localhost:${PORT}/health`);
     });
   } catch (error) {
     console.error(
-      "Failed to connect to the database. Server not started.",
+      "Failed to connect to PostgreSQL. Server not started.",
       error.message,
     );
+
     process.exit(1);
   }
 };
