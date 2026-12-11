@@ -1,4 +1,4 @@
-import { db } from "../../../../db/config.js";
+import { db } from "../../../../db/postgres.js";
 
 import { generateOTP, hashOTP, compareOTP } from "../../../utils/otp.js";
 
@@ -16,21 +16,21 @@ const ALLOWED_PURPOSES = [
   "password_reset",
 ];
 
-// Success messages for each purpose
+// Success messages
 const SUCCESS_MESSAGES = {
   email_verification: "Email verified successfully",
   google_link: "Email verified for Google account linking",
   password_reset: "Code verified. You can now reset your password",
 };
 
-// Check OTP secret
+// Validate OTP secret
 function validateOTPSecret() {
   if (!process.env.OTP_SECRET) {
     throw new Error("OTP_SECRET is missing");
   }
 }
 
-// Check OTP purpose
+// Validate OTP purpose
 function validatePurpose(purpose) {
   if (!ALLOWED_PURPOSES.includes(purpose)) {
     throw new Error("Invalid OTP purpose");
@@ -44,56 +44,55 @@ export async function issueOTP({ userId, purpose = "email_verification" }) {
   validateOTPSecret();
   validatePurpose(purpose);
 
-  const connection = await db.getConnection();
+  const client = await db.connect();
 
   let otp;
   let user;
 
   try {
-    await connection.beginTransaction();
+    await client.query("BEGIN");
 
     // Lock the user to prevent concurrent OTP requests.
-    const [users] = await connection.execute(
+    const usersResult = await client.query(
       `SELECT user_id, first_name, email
        FROM users
-       WHERE user_id = ?
+       WHERE user_id = $1
        FOR UPDATE`,
       [userId],
     );
 
-    if (users.length === 0) {
+    if (usersResult.rows.length === 0) {
       throw new Error("User not found");
     }
 
-    user = users[0];
+    user = usersResult.rows[0];
 
-    // Check whether the user recently requested an OTP.
-    const [recentOTP] = await connection.execute(
+    // Check the OTP resend cooldown.
+    const recentOTPResult = await client.query(
       `SELECT otp_id
        FROM email_otp
-       WHERE user_id = ?
-         AND purpose = ?
-         AND created_at > DATE_SUB(
-           UTC_TIMESTAMP(),
-           INTERVAL ? SECOND
+       WHERE user_id = $1
+         AND purpose = $2
+         AND created_at > (
+           CURRENT_TIMESTAMP - ($3 * INTERVAL '1 second')
          )
        ORDER BY created_at DESC, otp_id DESC
        LIMIT 1`,
       [userId, purpose, OTP_RESEND_SECONDS],
     );
 
-    if (recentOTP.length > 0) {
+    if (recentOTPResult.rows.length > 0) {
       throw new Error(
         `Please wait ${OTP_RESEND_SECONDS} seconds before requesting another code`,
       );
     }
 
     // Invalidate previous unused OTPs.
-    await connection.execute(
+    await client.query(
       `UPDATE email_otp
-       SET invalidated_at = UTC_TIMESTAMP()
-       WHERE user_id = ?
-         AND purpose = ?
+       SET invalidated_at = CURRENT_TIMESTAMP
+       WHERE user_id = $1
+         AND purpose = $2
          AND consumed_at IS NULL
          AND invalidated_at IS NULL`,
       [userId, purpose],
@@ -105,54 +104,38 @@ export async function issueOTP({ userId, purpose = "email_verification" }) {
     // Hash the OTP before storing it.
     const codeHash = hashOTP(userId, purpose, otp);
 
-    // Save the hashed OTP in MySQL.
-    await connection.execute(
+    // Store the hashed OTP in PostgreSQL.
+    await client.query(
       `INSERT INTO email_otp (
          user_id,
          code_hash,
          purpose,
-         created_at,
          expires_at
        )
        VALUES (
-         ?, ?, ?,
-         UTC_TIMESTAMP(),
-         DATE_ADD(
-           UTC_TIMESTAMP(),
-           INTERVAL ? MINUTE
-         )
+         $1,
+         $2,
+         $3,
+         CURRENT_TIMESTAMP + ($4 * INTERVAL '1 minute')
        )`,
       [userId, codeHash, purpose, OTP_EXPIRY_MINUTES],
     );
 
-    await connection.commit();
+    await client.query("COMMIT");
   } catch (error) {
-    await connection.rollback();
+    await client.query("ROLLBACK");
     throw error;
   } finally {
-    connection.release();
+    client.release();
   }
 
-  // Send the OTP after the database transaction.
+  // Send the OTP after committing the database transaction.
   try {
     await sendOTPEmail(user.email, user.first_name, otp);
   } catch (error) {
     console.error("OTP email delivery error:", error);
 
-    /*
-      Do not delete or automatically invalidate the OTP here.
-
-      An email request can time out even when Brevo has
-      successfully accepted the email.
-
-      Keeping the OTP valid avoids rejecting a code that
-      the user might actually receive.
-
-      The existing 60-second cooldown prevents immediate
-      repeated requests. A subsequent OTP request will
-      invalidate this OTP.
-    */
-
+    // Keep the OTP valid because email delivery may be delayed.
     throw new Error(
       "Email delivery could not be confirmed. The code may still arrive. If it does not, request a new code after 60 seconds.",
     );
@@ -183,22 +166,22 @@ export async function verifyOTP({
     };
   }
 
-  const connection = await db.getConnection();
+  const client = await db.connect();
 
   try {
-    await connection.beginTransaction();
+    await client.query("BEGIN");
 
     // Lock the user during verification.
-    const [users] = await connection.execute(
+    const usersResult = await client.query(
       `SELECT user_id
        FROM users
-       WHERE user_id = ?
+       WHERE user_id = $1
        FOR UPDATE`,
       [userId],
     );
 
-    if (users.length === 0) {
-      await connection.rollback();
+    if (usersResult.rows.length === 0) {
+      await client.query("ROLLBACK");
 
       return {
         success: false,
@@ -207,22 +190,22 @@ export async function verifyOTP({
     }
 
     // Find the latest active OTP.
-    const [records] = await connection.execute(
+    const recordsResult = await client.query(
       `SELECT otp_id, code_hash, attempts
        FROM email_otp
-       WHERE user_id = ?
-         AND purpose = ?
+       WHERE user_id = $1
+         AND purpose = $2
          AND consumed_at IS NULL
          AND invalidated_at IS NULL
-         AND expires_at > UTC_TIMESTAMP()
+         AND expires_at > CURRENT_TIMESTAMP
        ORDER BY otp_id DESC
        LIMIT 1
        FOR UPDATE`,
       [userId, purpose],
     );
 
-    if (records.length === 0) {
-      await connection.rollback();
+    if (recordsResult.rows.length === 0) {
+      await client.query("ROLLBACK");
 
       return {
         success: false,
@@ -230,18 +213,21 @@ export async function verifyOTP({
       };
     }
 
-    const record = records[0];
+    const record = recordsResult.rows[0];
+
+    // Convert PostgreSQL SMALLINT value to a JavaScript number.
+    const attempts = Number(record.attempts);
 
     // Check maximum verification attempts.
-    if (record.attempts >= MAX_OTP_ATTEMPTS) {
-      await connection.execute(
+    if (attempts >= MAX_OTP_ATTEMPTS) {
+      await client.query(
         `UPDATE email_otp
-         SET invalidated_at = UTC_TIMESTAMP()
-         WHERE otp_id = ?`,
+         SET invalidated_at = CURRENT_TIMESTAMP
+         WHERE otp_id = $1`,
         [record.otp_id],
       );
 
-      await connection.commit();
+      await client.query("COMMIT");
 
       return {
         success: false,
@@ -254,21 +240,21 @@ export async function verifyOTP({
 
     // Handle an incorrect OTP.
     if (!isValid) {
-      const nextAttempts = record.attempts + 1;
+      const nextAttempts = attempts + 1;
 
-      await connection.execute(
+      await client.query(
         `UPDATE email_otp
-         SET attempts = ?,
+         SET attempts = $1,
              invalidated_at = CASE
-               WHEN ? >= ?
-               THEN UTC_TIMESTAMP()
+               WHEN $1 >= $2
+               THEN CURRENT_TIMESTAMP
                ELSE invalidated_at
              END
-         WHERE otp_id = ?`,
-        [nextAttempts, nextAttempts, MAX_OTP_ATTEMPTS, record.otp_id],
+         WHERE otp_id = $3`,
+        [nextAttempts, MAX_OTP_ATTEMPTS, record.otp_id],
       );
 
-      await connection.commit();
+      await client.query("COMMIT");
 
       return {
         success: false,
@@ -280,33 +266,33 @@ export async function verifyOTP({
     }
 
     // Mark the OTP as consumed.
-    await connection.execute(
+    await client.query(
       `UPDATE email_otp
-       SET consumed_at = UTC_TIMESTAMP()
-       WHERE otp_id = ?`,
+       SET consumed_at = CURRENT_TIMESTAMP
+       WHERE otp_id = $1`,
       [record.otp_id],
     );
 
     // Verify the user's email address.
     if (purpose === "email_verification") {
-      await connection.execute(
+      await client.query(
         `UPDATE users
          SET email_verified = TRUE
-         WHERE user_id = ?`,
+         WHERE user_id = $1`,
         [userId],
       );
     }
 
-    await connection.commit();
+    await client.query("COMMIT");
 
     return {
       success: true,
       message: SUCCESS_MESSAGES[purpose],
     };
   } catch (error) {
-    await connection.rollback();
+    await client.query("ROLLBACK");
     throw error;
   } finally {
-    connection.release();
+    client.release();
   }
 }
